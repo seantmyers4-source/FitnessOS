@@ -149,6 +149,31 @@ jobs:
           workload_identity_provider: projects/578189272278/locations/global/workloadIdentityPools/github-fitnessos/providers/github-actions
           service_account: fitnessos-tf-nonprod@fitnessos-nonprod.iam.gserviceaccount.com
 
+      - name: Verify post-approval permissions before Terraform initialization
+        shell: bash
+        env:
+          RECOVERY_ACTIVATION_UTC: ${{ inputs.recovery_activation_utc }}
+          RECOVERY_EXPIRATION_UTC: ${{ inputs.recovery_expiration_utc }}
+        run: |
+          set -euo pipefail
+          mkdir -p apply-preflight-evidence/preinit
+          report="apply-preflight-evidence/preinit/apply-preinit-permission-report.json"
+          checksum="apply-preflight-evidence/preinit/apply-preinit-checksums.sha256"
+          preflight_status=0
+          python3 ../../../scripts/cloud/gcp_permission_preflight.py \
+            --project fitnessos-nonprod \
+            --billing-account 011C4A-DC4303-9B2787 \
+            --state-bucket fitnessos-nonprod-tfstate-578189272278 \
+            --principal fitnessos-tf-nonprod@fitnessos-nonprod.iam.gserviceaccount.com \
+            --activation-time "$RECOVERY_ACTIVATION_UTC" \
+            --expiration-time "$RECOVERY_EXPIRATION_UTC" \
+            --minimum-remaining-minutes 20 \
+            --output "$report" || preflight_status=$?
+          test -s "$report"
+          sha256sum "$report" > "$checksum"
+          test -s "$checksum"
+          exit "$preflight_status"
+
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -196,5 +221,48 @@ jobs:
           sha256sum -c plan-package/checksums.sha256
           terraform show -no-color plan-package/approved.tfplan > /dev/null
 
+      - name: Recheck permissions immediately before Apply
+        shell: bash
+        env:
+          RECOVERY_ACTIVATION_UTC: ${{ inputs.recovery_activation_utc }}
+          RECOVERY_EXPIRATION_UTC: ${{ inputs.recovery_expiration_utc }}
+        run: |
+          set -euo pipefail
+          mkdir -p apply-preflight-evidence/preexecution
+          report="apply-preflight-evidence/preexecution/apply-preexecution-permission-report.json"
+          checksum="apply-preflight-evidence/preexecution/apply-preexecution-checksums.sha256"
+          preflight_status=0
+          python3 ../../../scripts/cloud/gcp_permission_preflight.py \
+            --project fitnessos-nonprod \
+            --billing-account 011C4A-DC4303-9B2787 \
+            --state-bucket fitnessos-nonprod-tfstate-578189272278 \
+            --principal fitnessos-tf-nonprod@fitnessos-nonprod.iam.gserviceaccount.com \
+            --activation-time "$RECOVERY_ACTIVATION_UTC" \
+            --expiration-time "$RECOVERY_EXPIRATION_UTC" \
+            --minimum-remaining-minutes 20 \
+            --output "$report" || preflight_status=$?
+          test -s "$report"
+          sha256sum "$report" > "$checksum"
+          test -s "$checksum"
+          exit "$preflight_status"
+
       - name: Apply exact approved plan
         run: terraform apply -input=false -lock-timeout=5m plan-package/approved.tfplan
+
+      - name: Upload Apply preinit permission evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-apply-preinit-preflight-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: infra/terraform/nonprod/apply-preflight-evidence/preinit/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Apply preexecution permission evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-apply-preexecution-preflight-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: infra/terraform/nonprod/apply-preflight-evidence/preexecution/
+          if-no-files-found: error
+          retention-days: 30
