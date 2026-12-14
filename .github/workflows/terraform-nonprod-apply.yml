@@ -169,10 +169,18 @@ jobs:
             --expiration-time "$RECOVERY_EXPIRATION_UTC" \
             --minimum-remaining-minutes 20 \
             --output "$report" || preflight_status=$?
-          test -s "$report"
-          sha256sum "$report" > "$checksum"
-          test -s "$checksum"
-          exit "$preflight_status"
+          evidence_status=0
+          if ! test -s "$report"; then
+            evidence_status=1
+          elif ! sha256sum "$report" > "$checksum"; then
+            evidence_status=1
+          elif ! test -s "$checksum"; then
+            evidence_status=1
+          fi
+          if [ "$preflight_status" -ne 0 ]; then
+            exit "$preflight_status"
+          fi
+          exit "$evidence_status"
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -241,10 +249,18 @@ jobs:
             --expiration-time "$RECOVERY_EXPIRATION_UTC" \
             --minimum-remaining-minutes 20 \
             --output "$report" || preflight_status=$?
-          test -s "$report"
-          sha256sum "$report" > "$checksum"
-          test -s "$checksum"
-          exit "$preflight_status"
+          evidence_status=0
+          if ! test -s "$report"; then
+            evidence_status=1
+          elif ! sha256sum "$report" > "$checksum"; then
+            evidence_status=1
+          elif ! test -s "$checksum"; then
+            evidence_status=1
+          fi
+          if [ "$preflight_status" -ne 0 ]; then
+            exit "$preflight_status"
+          fi
+          exit "$evidence_status"
 
       - name: Apply exact approved plan
         run: terraform apply -input=false -lock-timeout=5m plan-package/approved.tfplan
