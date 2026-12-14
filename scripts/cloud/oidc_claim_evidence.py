@@ -10,9 +10,28 @@ from pathlib import Path
 from typing import Any
 
 ALLOWED_OUTPUT = {
-    "repository", "repository_owner", "workflow_ref", "event_name",
-    "ref", "base_ref", "sha", "run_id", "run_attempt",
+    "repository",
+    "repository_owner",
+    "workflow_ref",
+    "event_name",
+    "ref",
+    "base_ref",
+    "sha",
+    "run_id",
+    "run_attempt",
 }
+REQUIRED_PROVENANCE = {
+    "repository",
+    "repository_owner",
+    "workflow_ref",
+    "event_name",
+    "ref",
+    "sha",
+    "run_id",
+    "run_attempt",
+}
+EXPECTED_REPOSITORY = "seantmyers4-source/FitnessOS"
+EXPECTED_OWNER = "seantmyers4-source"
 
 
 class ClaimError(ValueError):
@@ -21,10 +40,14 @@ class ClaimError(ValueError):
 
 def decode_payload(token: str) -> dict[str, Any]:
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(parts):
         raise ClaimError("malformed JWT")
     padded = parts[1] + "=" * (-len(parts[1]) % 4)
-    value = json.loads(base64.urlsafe_b64decode(padded))
+    try:
+        decoded = base64.urlsafe_b64decode(padded)
+        value = json.loads(decoded)
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ClaimError("malformed JWT payload") from exc
     if not isinstance(value, dict):
         raise ClaimError("claim payload must be an object")
     return value
@@ -34,25 +57,59 @@ def sanitize(claims: dict[str, Any]) -> dict[str, Any]:
     return {key: claims.get(key) for key in sorted(ALLOWED_OUTPUT)}
 
 
+def _nonempty_string_claims(claims: dict[str, Any]) -> bool:
+    return all(
+        isinstance(claims.get(name), str) and bool(claims[name].strip())
+        for name in REQUIRED_PROVENANCE
+    )
+
+
+def _workflow_parts(workflow_ref: Any) -> tuple[str, str] | None:
+    if not isinstance(workflow_ref, str) or workflow_ref.count("@") != 1:
+        return None
+    workflow, source_ref = workflow_ref.split("@", 1)
+    if not workflow or not source_ref:
+        return None
+    return workflow, source_ref
+
+
+def _apply_subject_matches(rule: dict[str, Any], claims: dict[str, Any]) -> bool:
+    environment = rule.get("environment")
+    if environment is None:
+        return True
+    return claims.get("sub") == (
+        f"repo:{EXPECTED_REPOSITORY}:environment:{environment}"
+    )
+
+
 def match_claims(manifest: dict[str, Any], identity: str, claims: dict[str, Any]) -> bool:
-    required = {"repository", "repository_owner", "workflow_ref", "event_name", "ref"}
-    if not required.issubset(claims):
+    if identity not in {"plan", "apply"} or not _nonempty_string_claims(claims):
         return False
-    if claims["repository"] != "seantmyers4-source/FitnessOS":
+    if claims["repository"] != EXPECTED_REPOSITORY:
         return False
-    if claims["repository_owner"] != "seantmyers4-source":
+    if claims["repository_owner"] != EXPECTED_OWNER:
         return False
-    workflow = str(claims["workflow_ref"]).split("@", 1)[0]
-    for rule in manifest["trust"]:
-        if rule["identity"] != identity or rule["workflow"] != workflow:
+    workflow_parts = _workflow_parts(claims["workflow_ref"])
+    if workflow_parts is None:
+        return False
+    workflow, source_ref = workflow_parts
+    if source_ref != claims["ref"]:
+        return False
+
+    for rule in manifest.get("trust", []):
+        if not isinstance(rule, dict):
+            return False
+        if rule.get("identity") != identity or rule.get("workflow") != workflow:
             continue
-        if rule["event"] != claims["event_name"]:
+        if rule.get("event") != claims["event_name"]:
             continue
         if "ref" in rule and rule["ref"] != claims["ref"]:
             continue
-        if "ref_prefix" in rule and not str(claims["ref"]).startswith(rule["ref_prefix"]):
+        if "ref_prefix" in rule and not claims["ref"].startswith(rule["ref_prefix"]):
             continue
         if "base_ref" in rule and rule["base_ref"] != claims.get("base_ref"):
+            continue
+        if not _apply_subject_matches(rule, claims):
             continue
         return True
     return False
