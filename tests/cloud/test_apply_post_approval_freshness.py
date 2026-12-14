@@ -80,6 +80,10 @@ class TestApplyFreshness(unittest.TestCase):
                 "empty-report",
                 "checksum-failure",
                 "empty-checksum",
+                "helper-failure-missing-report",
+                "helper-failure-empty-report",
+                "helper-failure-checksum-failure",
+                "helper-failure-empty-checksum",
             ):
                 with (
                     self.subTest(kind=kind, mode=mode),
@@ -98,18 +102,20 @@ class TestApplyFreshness(unittest.TestCase):
                         'printf "%s\\n" "$report" >> helper-calls\n'
                         'case "$TEST_MODE" in\n'
                         "  missing-report) exit 0;;\n"
+                        "  helper-failure-missing-report) exit 7;;\n"
+                        '  helper-failure-empty-report) : > "$report"; exit 7;;\n'
                         '  empty-report) : > "$report"; exit 0;;\n'
                         "esac\n"
                         'printf "{\\"result\\":\\"synthetic\\"}\\n" > "$report"\n'
-                        'if [ "$TEST_MODE" = "helper-failure" ]; then exit 7; fi\n'
+                        'if [[ "$TEST_MODE" == helper-failure* ]]; then exit 7; fi\n'
                         'if [ "$TEST_MODE" = "second-helper-failure" ] && [[ "$report" == *preexecution* ]]; then exit 7; fi\n'
                     )
                     helper.chmod(0o755)
                     checksum = bindir / "sha256sum"
                     checksum.write_text(
                         "#!/bin/bash\n"
-                        'if [ "$TEST_MODE" = "checksum-failure" ]; then exit 8; fi\n'
-                        'if [ "$TEST_MODE" = "empty-checksum" ]; then exit 0; fi\n'
+                        'if [[ "$TEST_MODE" == *checksum-failure ]]; then exit 8; fi\n'
+                        'if [[ "$TEST_MODE" == *empty-checksum ]]; then exit 0; fi\n'
                         'printf "synthetic-checksum %s\\n" "$1"\n'
                     )
                     checksum.chmod(0o755)
@@ -149,6 +155,8 @@ class TestApplyFreshness(unittest.TestCase):
                         self.assertEqual(result.returncode, 0)
                     else:
                         self.assertNotEqual(result.returncode, 0)
+                    if mode.startswith("helper-failure"):
+                        self.assertEqual(result.returncode, 7)
                     if mode == "helper-failure":
                         self.assertEqual(result.returncode, 7)
                         evidence = path / "apply-preflight-evidence" / kind
