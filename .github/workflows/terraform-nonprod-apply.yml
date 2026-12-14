@@ -29,6 +29,7 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && inputs.confirmation == 'APPLY-NONPROD' }}
     name: Generate final plan for approval
     runs-on: ubuntu-latest
+    environment: fitnessos-nonprod
     defaults:
       run:
         working-directory: infra/terraform/nonprod
