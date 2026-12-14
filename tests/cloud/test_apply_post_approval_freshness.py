@@ -108,7 +108,8 @@ class TestApplyFreshness(unittest.TestCase):
                         "esac\n"
                         'printf "{\\"result\\":\\"synthetic\\"}\\n" > "$report"\n'
                         'if [[ "$TEST_MODE" == helper-failure* ]]; then exit 7; fi\n'
-                        'if [ "$TEST_MODE" = "second-helper-failure" ] && [[ "$report" == *preexecution* ]]; then exit 7; fi\n'
+                        'if [ "$TEST_MODE" = "second-helper-failure" ] '
+                        '&& [[ "$report" == *preexecution* ]]; then exit 7; fi\n'
                     )
                     helper.chmod(0o755)
                     checksum = bindir / "sha256sum"
@@ -188,7 +189,10 @@ class TestApplyFreshness(unittest.TestCase):
                     "condition": {
                         "title": PREFLIGHT.EXPECTED_CONDITION_TITLE,
                         "expression": f'request.time < timestamp("{expiration}")',
-                        "description": f"activation_utc={activation};expiration_utc={expiration};maximum_minutes=60",
+                        "description": (
+                            f"activation_utc={activation};expiration_utc={expiration};"
+                            "maximum_minutes=60"
+                        ),
                     },
                 }
             ],
