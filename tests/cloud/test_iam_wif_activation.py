@@ -167,6 +167,27 @@ def test_empty_provenance_claim_is_rejected(field: str) -> None:
     assert not OIDC.match_claims(MANIFEST, "plan", claims(**{field: ""}))
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("sha", "not-a-sha"),
+        ("sha", "A" * 40),
+        ("sha", "a" * 39),
+        ("sha", "a" * 41),
+        ("run_id", "not-a-run"),
+        ("run_id", "0"),
+        ("run_id", "-1"),
+        ("run_id", "01"),
+        ("run_attempt", "not-an-attempt"),
+        ("run_attempt", "0"),
+        ("run_attempt", "-1"),
+        ("run_attempt", "01"),
+    ],
+)
+def test_malformed_provenance_claim_is_rejected(field: str, value: str) -> None:
+    assert not OIDC.match_claims(MANIFEST, "plan", claims(**{field: value}))
+
+
 def test_unapproved_workflow_ref_suffix_is_rejected() -> None:
     assert not OIDC.match_claims(
         MANIFEST,
@@ -178,6 +199,38 @@ def test_unapproved_workflow_ref_suffix_is_rejected() -> None:
             )
         ),
     )
+
+
+def test_mutated_manifest_trust_cannot_authorize_matching_claims() -> None:
+    candidate = copy.deepcopy(MANIFEST)
+    candidate["trust"][1]["workflow"] = (
+        "seantmyers4-source/FitnessOS/.github/workflows/unapproved.yml"
+    )
+    value = claims(
+        workflow_ref=(
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "unapproved.yml@refs/heads/main"
+        )
+    )
+    assert not OIDC.match_claims(candidate, "plan", value)
+    assert OIDC.evidence(candidate, "plan", token(value))["result"] == "FAIL"
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["missing", "duplicate", "not-a-list"],
+)
+def test_malformed_manifest_trust_fails_closed_in_evidence_path(
+    mutation: str,
+) -> None:
+    candidate = copy.deepcopy(MANIFEST)
+    if mutation == "missing":
+        del candidate["trust"]
+    elif mutation == "duplicate":
+        candidate["trust"].append(copy.deepcopy(candidate["trust"][0]))
+    else:
+        candidate["trust"] = {}
+    assert not OIDC.match_claims(candidate, "plan", claims())
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,57 @@ REQUIRED_PROVENANCE = {
 }
 EXPECTED_REPOSITORY = "seantmyers4-source/FitnessOS"
 EXPECTED_OWNER = "seantmyers4-source"
+SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
+POSITIVE_INTEGER_PATTERN = re.compile(r"[1-9][0-9]*\Z")
+EXPECTED_TRUST = [
+    {
+        "identity": "plan",
+        "workflow": (
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-plan.yml"
+        ),
+        "event": "pull_request",
+        "ref_prefix": "refs/pull/",
+        "base_ref": "refs/heads/main",
+    },
+    {
+        "identity": "plan",
+        "workflow": (
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-plan.yml"
+        ),
+        "event": "push",
+        "ref": "refs/heads/main",
+    },
+    {
+        "identity": "plan",
+        "workflow": (
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-drift.yml"
+        ),
+        "event": "schedule",
+        "ref": "refs/heads/main",
+    },
+    {
+        "identity": "plan",
+        "workflow": (
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-drift.yml"
+        ),
+        "event": "workflow_dispatch",
+        "ref": "refs/heads/main",
+    },
+    {
+        "identity": "apply",
+        "workflow": (
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-apply.yml"
+        ),
+        "event": "workflow_dispatch",
+        "ref": "refs/heads/main",
+        "environment": "fitnessos-nonprod",
+    },
+]
 
 
 class ClaimError(ValueError):
@@ -64,6 +116,18 @@ def _nonempty_string_claims(claims: dict[str, Any]) -> bool:
     )
 
 
+def _provenance_format_is_valid(claims: dict[str, Any]) -> bool:
+    return bool(
+        SHA_PATTERN.fullmatch(claims["sha"])
+        and POSITIVE_INTEGER_PATTERN.fullmatch(claims["run_id"])
+        and POSITIVE_INTEGER_PATTERN.fullmatch(claims["run_attempt"])
+    )
+
+
+def _manifest_trust_is_approved(manifest: dict[str, Any]) -> bool:
+    return manifest.get("trust") == EXPECTED_TRUST
+
+
 def _workflow_parts(workflow_ref: Any) -> tuple[str, str] | None:
     if not isinstance(workflow_ref, str) or workflow_ref.count("@") != 1:
         return None
@@ -83,7 +147,11 @@ def _apply_subject_matches(rule: dict[str, Any], claims: dict[str, Any]) -> bool
 
 
 def match_claims(manifest: dict[str, Any], identity: str, claims: dict[str, Any]) -> bool:
+    if not isinstance(manifest, dict) or not _manifest_trust_is_approved(manifest):
+        return False
     if identity not in {"plan", "apply"} or not _nonempty_string_claims(claims):
+        return False
+    if not _provenance_format_is_valid(claims):
         return False
     if claims["repository"] != EXPECTED_REPOSITORY:
         return False
