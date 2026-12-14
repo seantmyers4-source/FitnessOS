@@ -390,6 +390,65 @@ def test_malformed_bindings_are_rejected() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "binding",
+    [
+        None,
+        {},
+        {"role": "", "members": ["user:a@example.invalid"]},
+        {"role": "roles/viewer", "members": []},
+        {"role": "roles/viewer", "members": [""]},
+        {"role": "roles/viewer", "members": ["user:a", "user:a"]},
+        {"role": "roles/viewer", "members": "user:a"},
+        {"role": "roles/viewer", "members": ["user:a"], "extra": True},
+        {"role": "roles/viewer", "members": ["user:a"], "condition": "x"},
+        {"role": "roles/viewer", "members": ["user:a"], "condition": {}},
+        {
+            "role": "roles/viewer",
+            "members": ["user:a"],
+            "condition": {"title": "t", "expression": ""},
+        },
+    ],
+)
+@pytest.mark.parametrize("operation", ["insert", "remove"])
+def test_malformed_existing_or_proposed_binding_is_rejected(
+    binding: object, operation: str
+) -> None:
+    valid = {"role": "roles/viewer", "members": ["user:a@example.invalid"]}
+    function = getattr(ACTIVATION, f"{operation}_binding")
+    with pytest.raises(ACTIVATION.ActivationError):
+        function(
+            {"version": 3, "etag": "e", "bindings": [binding]},
+            valid,
+            expected_etag="e",
+        )
+    with pytest.raises(ACTIVATION.ActivationError):
+        function(
+            {"version": 3, "etag": "e", "bindings": []},
+            binding,
+            expected_etag="e",
+        )
+
+
+@pytest.mark.parametrize("operation", ["insert", "remove"])
+def test_duplicate_or_conflicting_binding_identity_is_rejected(operation: str) -> None:
+    first = {"role": "roles/viewer", "members": ["user:a@example.invalid"]}
+    conflict = {"role": "roles/viewer", "members": ["user:b@example.invalid"]}
+    function = getattr(ACTIVATION, f"{operation}_binding")
+    with pytest.raises(ACTIVATION.ActivationError):
+        function(
+            {"version": 3, "etag": "e", "bindings": [first, conflict]},
+            {"role": "roles/editor", "members": ["user:c@example.invalid"]},
+            expected_etag="e",
+        )
+    with pytest.raises(ACTIVATION.ActivationError):
+        function(
+            {"version": 3, "etag": "e", "bindings": [first]},
+            conflict,
+            expected_etag="e",
+        )
+
+
 def test_unrelated_bindings_are_preserved() -> None:
     existing = {
         "role": "roles/viewer",
@@ -424,6 +483,32 @@ def test_raw_tokens_and_sensitive_claims_are_not_evidence() -> None:
     assert report["raw_token_retained"] is False
     assert "not-retained" not in serialized
     assert "signature" not in serialized
+
+
+def test_apply_evidence_records_sanitized_environment_subject_result() -> None:
+    value = claims(
+        workflow_ref=(
+            "seantmyers4-source/FitnessOS/.github/workflows/"
+            "terraform-nonprod-apply.yml@refs/heads/main"
+        ),
+        event_name="workflow_dispatch",
+        sub="repo:seantmyers4-source/FitnessOS:environment:fitnessos-nonprod",
+    )
+    report = OIDC.evidence(MANIFEST, "apply", token(value))
+    assert report["result"] == "PASS"
+    assert report["expected_environment"] == "fitnessos-nonprod"
+    assert report["environment_subject_check"] == "PASS"
+    assert "sub" not in report["claims"]
+    value["sub"] = "repo:seantmyers4-source/FitnessOS:ref:refs/heads/main"
+    report = OIDC.evidence(MANIFEST, "apply", token(value))
+    assert report["result"] == "FAIL"
+    assert report["environment_subject_check"] == "FAIL"
+
+
+def test_plan_evidence_does_not_evaluate_environment_subject() -> None:
+    report = OIDC.evidence(MANIFEST, "plan", token(claims()))
+    assert report["expected_environment"] is None
+    assert report["environment_subject_check"] == "NOT_EVALUATED"
 
 
 def test_validation_contains_no_terraform_apply_or_cloud_write() -> None:

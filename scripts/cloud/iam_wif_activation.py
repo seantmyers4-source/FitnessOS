@@ -271,6 +271,51 @@ def _canonical(binding: dict[str, Any]) -> str:
     return json.dumps(binding, sort_keys=True, separators=(",", ":"))
 
 
+def _binding_identity(binding: dict[str, Any]) -> tuple[str, str]:
+    if not isinstance(binding, dict):
+        raise ActivationError("each policy binding must be an object")
+    if set(binding) - {"role", "members", "condition"}:
+        raise ActivationError("policy binding contains unexpected fields")
+    role = binding.get("role")
+    members = binding.get("members")
+    if not isinstance(role, str) or not role.strip():
+        raise ActivationError("policy binding role must be a nonempty string")
+    if (
+        not isinstance(members, list)
+        or not members
+        or any(not isinstance(member, str) or not member.strip() for member in members)
+        or len(members) != len(set(members))
+    ):
+        raise ActivationError("policy binding members must be unique nonempty strings")
+
+    condition = binding.get("condition")
+    if condition is None:
+        condition_key = ""
+    else:
+        if not isinstance(condition, dict):
+            raise ActivationError("policy binding condition must be an object")
+        if set(condition) - {"title", "description", "expression"}:
+            raise ActivationError("policy binding condition contains unexpected fields")
+        if not {"title", "expression"}.issubset(condition):
+            raise ActivationError("policy binding condition requires title and expression")
+        if any(
+            not isinstance(value, str) or not value.strip()
+            for value in condition.values()
+        ):
+            raise ActivationError("policy binding condition values must be nonempty strings")
+        condition_key = json.dumps(condition, sort_keys=True, separators=(",", ":"))
+    return role, condition_key
+
+
+def _validate_existing_bindings(bindings: list[Any]) -> None:
+    identities: set[tuple[str, str]] = set()
+    for item in bindings:
+        identity = _binding_identity(item)
+        if identity in identities:
+            raise ActivationError("duplicate or conflicting role/condition binding")
+        identities.add(identity)
+
+
 def _validate_policy_etag(policy: dict[str, Any], expected_etag: str) -> None:
     policy_etag = policy.get("etag")
     if policy.get("version") != POLICY_VERSION:
@@ -291,6 +336,13 @@ def insert_binding(
     _validate_policy_etag(policy, expected_etag)
     result = copy.deepcopy(policy)
     bindings = result.setdefault("bindings", [])
+    _validate_existing_bindings(bindings)
+    proposed_identity = _binding_identity(binding)
+    if (
+        proposed_identity in {_binding_identity(item) for item in bindings}
+        and not any(_canonical(item) == _canonical(binding) for item in bindings)
+    ):
+        raise ActivationError("conflicting role/condition binding")
     if any(_canonical(item) == _canonical(binding) for item in bindings):
         return result
     bindings.append(copy.deepcopy(binding))
@@ -302,8 +354,16 @@ def remove_binding(
 ) -> dict[str, Any]:
     _validate_policy_etag(policy, expected_etag)
     result = copy.deepcopy(policy)
+    bindings = result.get("bindings", [])
+    _validate_existing_bindings(bindings)
+    proposed_identity = _binding_identity(binding)
+    if (
+        proposed_identity in {_binding_identity(item) for item in bindings}
+        and not any(_canonical(item) == _canonical(binding) for item in bindings)
+    ):
+        raise ActivationError("conflicting role/condition binding")
     result["bindings"] = [
-        item for item in result.get("bindings", []) if _canonical(item) != _canonical(binding)
+        item for item in bindings if _canonical(item) != _canonical(binding)
     ]
     return result
 

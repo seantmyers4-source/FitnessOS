@@ -187,9 +187,21 @@ def evidence(manifest: dict[str, Any], identity: str, token: str) -> dict[str, A
     claims = decode_payload(token)
     safe = sanitize(claims)
     passed = match_claims(manifest, identity, claims)
+    expected_environment = "fitnessos-nonprod" if identity == "apply" else None
+    if identity == "apply":
+        environment_subject_check = (
+            "PASS"
+            if claims.get("sub")
+            == f"repo:{EXPECTED_REPOSITORY}:environment:{expected_environment}"
+            else "FAIL"
+        )
+    else:
+        environment_subject_check = "NOT_EVALUATED"
     return {
         "result": "PASS" if passed else "FAIL",
         "identity_class": identity,
+        "expected_environment": expected_environment,
+        "environment_subject_check": environment_subject_check,
         "claims": safe,
         "raw_token_retained": False,
         "terraform_eligible": False,

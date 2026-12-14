@@ -79,8 +79,13 @@ separate. Neither identity may impersonate the other or administer its own bindi
 
 `scripts/cloud/oidc_claim_evidence.py` decodes a supplied GitHub OIDC JWT in memory,
 retains only repository, owner, workflow, event, ref, base-ref, SHA, run ID, and
-attempt, then validates those values against the manifest. It never retains the raw
-token, subject, audience, credential response, access token, or refresh token.
+attempt, then validates those values against the manifest. Apply evidence also records
+`expected_environment=fitnessos-nonprod` and an `environment_subject_check` of
+`PASS` or `FAIL`, derived from the in-memory subject comparison. Plan evidence
+records `NOT_EVALUATED` because the environment subject check is not applicable.
+It never retains the raw token, subject, audience, credential response, access token,
+or refresh token. These fields are diagnostic only and do not authenticate a request,
+prevent replay, permit Terraform, or mutate cloud resources.
 
 Live evidence must be collected from the actual Plan PR, Plan push, Drift schedule,
 Drift dispatch, and Apply dispatch workflow contexts. Only the Plan PR context can be
@@ -97,12 +102,25 @@ retention: 30 days
 contents: sanitized claims JSON and SHA256 checksum only
 ```
 
+## Apply workflow dependency
+
+The existing Apply workflow is documented but not modified by this package. Its
+`final_plan` job uses the Apply identity without the protected environment; its
+`apply` job uses the Apply identity with the protected `fitnessos-nonprod`
+environment. Resolving and certifying that job-boundary dependency is a separate
+activation blocker. This repository-only package does not dispatch either job or
+claim that the dependency is satisfied.
+
 ## IAM policy safety and phases
 
 The dry-run implementation requires policy version 3 and an exact current `etag`.
-A stale etag, malformed policy, or concurrent update stops processing. Insertion and
-removal operate on an exact binding while preserving unrelated bindings. Both are
-idempotent. No blind replacement or automatic retry is permitted.
+A stale etag, malformed policy, or concurrent update stops processing. Every existing
+and proposed binding must have a nonempty role, a nonempty unique member list, and,
+when present, a condition object with a nonempty title and expression (description is
+optional). Malformed bindings and duplicate or conflicting role/condition entries fail
+closed. Insertion and removal operate on an exact binding while preserving unrelated
+valid bindings. Both are idempotent. No blind replacement or automatic retry is
+permitted.
 
 Future execution phases are separate:
 
